@@ -44,6 +44,20 @@
           bundleName = "fixture.bundle.js";
           hash = "sha256-bxr3+ydL1/a/A/gS9kp5WYuUnByDGJbNd0MTmnuQuPE=";
         };
+
+      runtimeFixtureFor =
+        pkgs:
+        let
+          fixture = fixtureFor pkgs;
+        in
+        (buildersFor pkgs).buildDenoApplication {
+          pname = "deno2nix-runtime-fixture";
+          version = "0.1.0";
+          src = ./tests/fixture;
+          entrypoint = "runtime.ts";
+          denoDeps = fixture.denoDeps;
+          runFlags = [ "--allow-read=runtime-input.txt" ];
+        };
     in
     {
       lib = {
@@ -109,6 +123,28 @@
 
                 touch "$out"
               '';
+
+          workingDirectory =
+            let
+              runtimeFixture = runtimeFixtureFor pkgs;
+            in
+            pkgs.runCommand "deno2nix-working-directory-check" { nativeBuildInputs = [ runtimeFixture ]; } ''
+              workdir="$TMPDIR/runtime"
+              mkdir -p "$workdir"
+              echo -n "caller-data" > "$workdir/runtime-input.txt"
+              cd "$workdir"
+
+              result="$(${pkgs.lib.getExe runtimeFixture})"
+              test "$result" = "$workdir:caller-data:64656e6f326e6978"
+
+              wrapper=${pkgs.lib.getExe runtimeFixture}
+              if grep -F -- '--chdir' "$wrapper"; then
+                echo "The wrapper changes the caller's working directory" >&2
+                exit 1
+              fi
+
+              touch "$out"
+            '';
 
           # Regression test for JSR metadata normalization: unvendored versions
           # are pruned and ".latest" ignores prereleases.

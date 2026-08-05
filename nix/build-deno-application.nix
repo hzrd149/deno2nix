@@ -64,20 +64,17 @@ let
   ++ runFlags
   ++ [ "${applicationPath}/${entrypoint}" ];
 
-  wrapperArgs = [
-    "--chdir"
-    applicationPath
-  ]
-  ++ lib.optionals (runtimeInputs != [ ]) [
-    "--prefix"
-    "PATH"
-    ":"
-    (lib.makeBinPath runtimeInputs)
-  ]
-  ++ lib.concatMap (flag: [
-    "--add-flags"
-    flag
-  ]) denoFlags;
+  wrapperArgs =
+    lib.optionals (runtimeInputs != [ ]) [
+      "--prefix"
+      "PATH"
+      ":"
+      (lib.makeBinPath runtimeInputs)
+    ]
+    ++ lib.concatMap (flag: [
+      "--add-flags"
+      flag
+    ]) denoFlags;
 
   defaultInstallPhase = ''
     runHook preInstall

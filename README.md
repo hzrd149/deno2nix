@@ -3,7 +3,7 @@
 `deno2nix` provides small Nix builders for installing locked Deno dependencies
 and packaging Deno applications that run without network dependency resolution.
 
-The library uses two derivations:
+The library provides three complementary builders:
 
 - `mkDenoDeps` runs Deno in a recursive fixed-output derivation and produces
   `vendor/` and `node_modules/`.
@@ -24,7 +24,10 @@ Add the overlay to a downstream flake and build an application:
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    deno2nix.url = "github:example/deno2nix";
+    deno2nix = {
+      url = "github:hzrd149/deno2nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -100,6 +103,11 @@ This accepts the same graph arguments plus:
 - `runtimeInputs`, added to the wrapped application's `PATH`
 - normal `mkDerivation` attributes and phase hooks
 
+The generated executable preserves the caller's working directory. The
+entrypoint, Deno config, and lockfile are referenced by absolute Nix store
+paths, while relative application paths, CLI arguments, and `Deno.cwd()` keep
+normal executable semantics.
+
 The generated dependency derivation is available as
 `package.passthru.denoDeps`, so `nix build .#package.denoDeps`-style consumers
 can inspect or update it directly when exposed as a flake package.
@@ -134,11 +142,12 @@ Optional arguments are `version`, `bundleName`, `deno`, `configFile`,
 
 ## Multiple dependency graphs
 
-Call `mkDenoDeps` once for each graph. For example, a server with a separately
-configured browser bundle can create `serverDeps` and `clientDeps`, pass the
-server derivation to `buildDenoApplication`, and copy `clientDeps` into place in
-its custom build phase. The library intentionally does not infer workspaces or
-combine independent lockfiles.
+Call the appropriate builder once for each graph. For example, a server with a
+separately configured browser client can use `mkDenoDeps` for the server graph
+and `buildDenoBundle` for the client graph, pass the server dependencies to
+`buildDenoApplication`, and copy the generated client bundle into place from a
+build hook. The library intentionally does not infer workspaces or combine
+independent lockfiles.
 
 ## Development
 
