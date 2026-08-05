@@ -58,6 +58,15 @@
           denoDeps = fixture.denoDeps;
           runFlags = [ "--allow-read=runtime-input.txt" ];
         };
+
+      shebangDepsFor =
+        pkgs:
+        (buildersFor pkgs).mkDenoDeps {
+          pname = "deno2nix-shebang-fixture";
+          src = ./tests/shebang-fixture;
+          entrypoint = "main.ts";
+          hash = "sha256-3vhtpgYA2Ke5WqP1uC+8KWgVu/3QECVklGx+uwzfNEs=";
+        };
     in
     {
       lib = {
@@ -88,6 +97,7 @@
           pkgs = pkgsFor system;
           fixture = fixtureFor pkgs;
           bundleFixture = bundleFixtureFor pkgs;
+          shebangDeps = shebangDepsFor pkgs;
         in
         {
           application =
@@ -169,6 +179,21 @@
             test "$(jq -r .latest "$package/meta.json")" = "1.0.0"
             test "$(jq -c '.versions | keys' "$package/meta.json")" \
               = '["0.9.0","1.0.0","1.0.0-rc.1"]'
+
+            touch "$out"
+          '';
+
+          # A dependency FOD must preserve executable npm scripts verbatim.
+          # In particular, fixupPhase must not rewrite their shebangs to store
+          # paths, which makes the FOD depend on the current nixpkgs revision.
+          dependencyShebangs = pkgs.runCommand "deno2nix-dependency-shebang-check" { } ''
+            script=${shebangDeps}/node_modules/.deno/playwright-core@1.52.0/node_modules/playwright-core/bin/reinstall_chrome_stable_linux.sh
+            test "$(head -n 1 "$script")" = '#!/usr/bin/env bash'
+
+            if grep -R -a -l '/nix/store/' ${shebangDeps}; then
+              echo "The dependency FOD contains a Nix store reference" >&2
+              exit 1
+            fi
 
             touch "$out"
           '';

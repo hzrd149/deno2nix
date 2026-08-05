@@ -59,6 +59,11 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
 
+  # This is a fixed-output dependency cache: fixups would mutate downloaded
+  # files and can embed nixpkgs-dependent store paths (for example when
+  # patchShebangs rewrites executable npm scripts).
+  dontFixup = true;
+
   outputHashMode = "recursive";
   outputHash = hash;
 }

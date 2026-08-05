@@ -1,0 +1,7 @@
+{
+  "imports": {
+    "playwright": "npm:playwright@1.52.0"
+  },
+  "nodeModulesDir": "auto",
+  "vendor": true
+}
