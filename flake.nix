@@ -13,14 +13,15 @@
 
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
 
+      pkgsFor = system: import nixpkgs { inherit system; };
+
       buildersFor = pkgs: import ./nix { inherit pkgs; };
+
+      overlay = final: _previous: buildersFor final;
 
       fixtureFor =
         pkgs:
-        let
-          builders = buildersFor pkgs;
-        in
-        builders.buildDenoApplication {
+        (buildersFor pkgs).buildDenoApplication {
           pname = "deno2nix-fixture";
           version = "0.1.0";
           src = ./tests/fixture;
@@ -31,7 +32,17 @@
             "--allow-env=FORCE_COLOR,NODE_DISABLE_COLORS,NO_COLOR,TERM"
           ];
           runtimeInputs = [ pkgs.coreutils ];
-          meta.mainProgram = "deno2nix-fixture";
+        };
+
+      bundleFixtureFor =
+        pkgs:
+        (buildersFor pkgs).buildDenoBundle {
+          pname = "deno2nix-fixture";
+          version = "0.1.0";
+          src = ./tests/fixture;
+          entrypoint = "main.ts";
+          bundleName = "fixture.bundle.js";
+          hash = "sha256-bxr3+ydL1/a/A/gS9kp5WYuUnByDGJbNd0MTmnuQuPE=";
         };
     in
     {
@@ -39,26 +50,30 @@
         forPkgs = buildersFor;
         mkDenoDeps = pkgs: (buildersFor pkgs).mkDenoDeps;
         buildDenoApplication = pkgs: (buildersFor pkgs).buildDenoApplication;
+        buildDenoBundle = pkgs: (buildersFor pkgs).buildDenoBundle;
       };
 
-      overlays.default = final: _previous: buildersFor final;
+      overlays.default = overlay;
 
       packages = forAllSystems (
         system:
         let
-          pkgs = import nixpkgs { inherit system; };
+          pkgs = pkgsFor system;
+          fixture = fixtureFor pkgs;
         in
         {
-          fixture = fixtureFor pkgs;
-          default = fixtureFor pkgs;
+          fixture = fixture;
+          bundleFixture = bundleFixtureFor pkgs;
+          default = fixture;
         }
       );
 
       checks = forAllSystems (
         system:
         let
-          pkgs = import nixpkgs { inherit system; };
+          pkgs = pkgsFor system;
           fixture = fixtureFor pkgs;
+          bundleFixture = bundleFixtureFor pkgs;
         in
         {
           application =
@@ -70,49 +85,91 @@
                 ];
               }
               ''
-                    export HOME="$TMPDIR/home"
-                    mkdir -p "$HOME"
-                    test "$(deno2nix-fixture)" = "64656e6f326e6978"
+                # Everything is vendored, so the wrapper must not depend on a
+                # writable HOME.
+                unset HOME
+                test "$(deno2nix-fixture)" = "64656e6f326e6978"
 
-                        wrapper=${fixture}/bin/deno2nix-fixture
+                wrapper=${pkgs.lib.getExe fixture}
                 grep -F -- '--cached-only' "$wrapper"
+                grep -F -- '--frozen' "$wrapper"
                 grep -F -- '--no-check' "$wrapper"
                 grep -F -- '--allow-env=FORCE_COLOR,NODE_DISABLE_COLORS,NO_COLOR,TERM' "$wrapper"
                 grep -F -- '${pkgs.coreutils}/bin' "$wrapper"
-                        if grep -E -- '(^|[[:space:]])(-A|--allow-all)([[:space:]'"'"']|$)' "$wrapper"; then
-                          echo "The wrapper grants implicit permissions" >&2
-                          exit 1
-                        fi
 
-                        meta=${fixture.denoDeps}/vendor/jsr.io/@std/encoding/meta.json
-                        test "$(jq -r .latest "$meta")" = "1.0.10"
-                        test "$(jq -c '.versions | keys' "$meta")" = '["1.0.10"]'
-                        test -e ${fixture.denoDeps}/node_modules/kleur/package.json
+                if grep -E -- '(^|[[:space:]])(-A|--allow-all)([[:space:]'"'"']|$)' "$wrapper"; then
+                  echo "The wrapper grants implicit permissions" >&2
+                  exit 1
+                fi
 
-                        touch "$out"
+                meta=${fixture.denoDeps}/vendor/jsr.io/@std/encoding/meta.json
+                test "$(jq -r .latest "$meta")" = "1.0.10"
+                test "$(jq -c '.versions | keys' "$meta")" = '["1.0.10"]'
+                test -e ${fixture.denoDeps}/node_modules/kleur/package.json
+
+                touch "$out"
               '';
+
+          # Regression test for JSR metadata normalization: unvendored versions
+          # are pruned and ".latest" ignores prereleases.
+          jsrMetadata = pkgs.runCommand "deno2nix-jsr-metadata-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
+            package=vendor/jsr.io/@scope/pkg
+            mkdir -p "$package"
+            for version in 0.9.0 1.0.0 1.0.0-rc.1; do
+              echo '{}' > "$package/''${version}_meta.json"
+            done
+            jq -n '{
+              latest: "2.0.0",
+              versions: {
+                "0.9.0": {},
+                "1.0.0": {},
+                "1.0.0-rc.1": {},
+                "2.0.0": {}
+              }
+            }' > "$package/meta.json"
+
+            bash ${./nix/normalize-jsr-metadata.sh} vendor
+
+            test "$(jq -r .latest "$package/meta.json")" = "1.0.0"
+            test "$(jq -c '.versions | keys' "$package/meta.json")" \
+              = '["0.9.0","1.0.0","1.0.0-rc.1"]'
+
+            touch "$out"
+          '';
+
+          bundle = pkgs.runCommand "deno2nix-bundle-check" { nativeBuildInputs = [ pkgs.deno ]; } ''
+            unset HOME
+            test "$(deno run \
+              --cached-only \
+              --allow-env=FORCE_COLOR,NODE_DISABLE_COLORS,NO_COLOR,TERM \
+              ${bundleFixture}/fixture.bundle.js)" = "64656e6f326e6978"
+            touch "$out"
+          '';
 
           overlay =
             let
               overlayPkgs = import nixpkgs {
                 inherit system;
-                overlays = [ (final: _previous: buildersFor final) ];
+                overlays = [ overlay ];
               };
             in
             overlayPkgs.runCommand "deno2nix-overlay-check" { } ''
-              test "${if overlayPkgs ? mkDenoDeps then "yes" else "no"}" = yes
-              test "${if overlayPkgs ? buildDenoApplication then "yes" else "no"}" = yes
+              test -n '${builtins.typeOf overlayPkgs.mkDenoDeps}'
+              test -n '${builtins.typeOf overlayPkgs.buildDenoApplication}'
+              test -n '${builtins.typeOf overlayPkgs.buildDenoBundle}'
               touch "$out"
             '';
         }
       );
 
-      formatter = forAllSystems (system: (import nixpkgs { inherit system; }).nixfmt);
+      # nixfmt itself cannot take the directory argument "nix fmt" passes it;
+      # nixfmt-tree wraps it in treefmt to walk the tree.
+      formatter = forAllSystems (system: (pkgsFor system).nixfmt-tree);
 
       devShells = forAllSystems (
         system:
         let
-          pkgs = import nixpkgs { inherit system; };
+          pkgs = pkgsFor system;
         in
         {
           default = pkgs.mkShell {

@@ -8,7 +8,7 @@
 let
   defaultDeno = deno;
 in
-args@{
+{
   pname,
   version,
   src,
@@ -24,10 +24,13 @@ args@{
   runtimeInputs ? [ ],
   nativeBuildInputs ? [ ],
   postPatch ? "",
+  buildPhase ? null,
   installPhase ? null,
   passthru ? { },
+  meta ? { },
+  # Everything else is forwarded to mkDerivation verbatim.
   ...
-}:
+}@args:
 let
   resolvedDenoDeps =
     if denoDeps != null then
@@ -47,13 +50,34 @@ let
         hash = denoDepsHash;
       };
 
-  applicationPath = "$out/share/${pname}";
+  # Use the output placeholder rather than "$out" so the path survives
+  # lib.escapeShellArgs below, which would otherwise stop the shell expanding it.
+  applicationPath = "${builtins.placeholder "out"}/share/${pname}";
 
-  addRunFlags = lib.concatMapStringsSep " " (flag: "--add-flags ${lib.escapeShellArg flag}") runFlags;
+  denoFlags = [
+    "run"
+    "--cached-only"
+    "--frozen"
+    "--config=${applicationPath}/${configFile}"
+    "--lock=${applicationPath}/${lockFile}"
+  ]
+  ++ runFlags
+  ++ [ "${applicationPath}/${entrypoint}" ];
 
-  runtimePath = lib.optionalString (runtimeInputs != [ ]) ''
-    --prefix PATH : ${lib.makeBinPath runtimeInputs} \
-  '';
+  wrapperArgs = [
+    "--chdir"
+    applicationPath
+  ]
+  ++ lib.optionals (runtimeInputs != [ ]) [
+    "--prefix"
+    "PATH"
+    ":"
+    (lib.makeBinPath runtimeInputs)
+  ]
+  ++ lib.concatMap (flag: [
+    "--add-flags"
+    flag
+  ]) denoFlags;
 
   defaultInstallPhase = ''
     runHook preInstall
@@ -62,19 +86,17 @@ let
     cp -a ./. "${applicationPath}/"
 
     makeWrapper ${lib.getExe deno} "$out/bin/${mainProgram}" \
-      --chdir "${applicationPath}" \
-      ${runtimePath}      --add-flags run \
-      --add-flags --cached-only \
-      --add-flags --frozen \
-      --add-flags "--config=${applicationPath}/${configFile}" \
-      --add-flags "--lock=${applicationPath}/${lockFile}" \
-      ${addRunFlags} \
-      --add-flags "${applicationPath}/${entrypoint}"
+      ${lib.escapeShellArgs wrapperArgs}
 
     runHook postInstall
   '';
 
-  derivationArgs = builtins.removeAttrs args [
+  # Arguments this builder handles itself; anything else falls through to
+  # mkDerivation untouched. Must list every formal above except pname, version,
+  # and src, which are re-applied via "inherit" below. Adding a formal without
+  # adding it here leaks it into the build environment.
+  consumedArgs = [
+    "entrypoint"
     "denoDepsHash"
     "denoDeps"
     "deno"
@@ -86,12 +108,14 @@ let
     "runtimeInputs"
     "nativeBuildInputs"
     "postPatch"
+    "buildPhase"
     "installPhase"
     "passthru"
+    "meta"
   ];
 in
 stdenvNoCC.mkDerivation (
-  derivationArgs
+  builtins.removeAttrs args consumedArgs
   // {
     inherit pname version src;
 
@@ -106,15 +130,23 @@ stdenvNoCC.mkDerivation (
     + postPatch;
 
     buildPhase =
-      args.buildPhase or ''
-        runHook preBuild
-        runHook postBuild
-      '';
+      if buildPhase != null then
+        buildPhase
+      else
+        ''
+          runHook preBuild
+          runHook postBuild
+        '';
 
     installPhase = if installPhase == null then defaultInstallPhase else installPhase;
 
     passthru = passthru // {
       denoDeps = resolvedDenoDeps;
     };
+
+    meta = {
+      inherit mainProgram;
+    }
+    // meta;
   }
 )

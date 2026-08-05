@@ -9,6 +9,8 @@ The library uses two derivations:
   `vendor/` and `node_modules/`.
 - `buildDenoApplication` installs those dependencies alongside the application
   and wraps `deno run` with `--cached-only` and `--frozen`.
+- `buildDenoBundle` runs the network-enabled experimental Deno bundler in its
+  own fixed-output derivation and emits only the generated bundle.
 
 Vendored JSR registry indexes are reduced to the versions actually present in
 the dependency output. This prevents unrelated new JSR releases from changing
@@ -90,7 +92,9 @@ This accepts the same graph arguments plus:
 
 - `denoDepsHash`, used to call `mkDenoDeps` automatically
 - `denoDeps`, an optional prebuilt dependency derivation override
-- `mainProgram` (default: `pname`)
+- `mainProgram` (default: `pname`), also used as the default `meta.mainProgram`
+  so `lib.getExe` and `nix run` resolve the binary without extra configuration;
+  an explicit `meta` overrides it
 - `runFlags`, passed verbatim after `deno run`; no permissions are granted by
   default
 - `runtimeInputs`, added to the wrapped application's `PATH`
@@ -99,6 +103,34 @@ This accepts the same graph arguments plus:
 The generated dependency derivation is available as
 `package.passthru.denoDeps`, so `nix build .#package.denoDeps`-style consumers
 can inspect or update it directly when exposed as a flake package.
+
+### `buildDenoBundle`
+
+Use this for browser or standalone JavaScript bundles produced by
+`deno bundle`. The builder intentionally has its own fixed-output hash because
+Deno downloads its platform-specific esbuild binary while bundling.
+
+```nix
+clientBundle = pkgs.buildDenoBundle {
+  pname = "my-deno-client";
+  inherit version;
+  src = ./client;
+  entrypoint = "index.tsx";
+  bundleName = "client.js";
+  bundleFlags = [
+    "--minify"
+    "--platform=browser"
+  ];
+  hash = pkgs.lib.fakeHash;
+};
+```
+
+Build once, replace `hash` with the `got:` hash reported by Nix, and consume the
+result as `${clientBundle}/client.js`. The hash changes when the client source,
+dependency graph, Deno/esbuild version, flags, or target platform changes.
+
+Optional arguments are `version`, `bundleName`, `deno`, `configFile`,
+`lockFile`, and `bundleFlags`. `bundleName` must be a relative output path.
 
 ## Multiple dependency graphs
 
