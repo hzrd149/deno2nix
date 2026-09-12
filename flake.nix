@@ -156,16 +156,26 @@
               touch "$out"
             '';
 
-          # Regression test for JSR metadata normalization: unvendored versions
-          # are pruned and ".latest" ignores prereleases.
+          # Regression test for JSR metadata normalization: only resolution
+          # fields survive, unvendored versions are pruned, and output is stable.
           jsrMetadata = pkgs.runCommand "deno2nix-jsr-metadata-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
-            package=vendor/jsr.io/@scope/pkg
+            package=vendor-a/jsr.io/@scope/pkg
             mkdir -p "$package"
             for version in 0.9.0 1.0.0 1.0.0-rc.1; do
-              echo '{}' > "$package/''${version}_meta.json"
+              echo '{}' > "$package/$version"_meta.json
             done
             jq -n '{
+              scope: "scope",
+              name: "pkg",
               latest: "2.0.0",
+              githubRepository: {
+                owner: "example",
+                name: "renamed-repository"
+              },
+              updatedAt: "changing-value",
+              futureRegistryField: {
+                arbitrary: true
+              },
               versions: {
                 "0.9.0": {},
                 "1.0.0": {},
@@ -174,11 +184,76 @@
               }
             }' > "$package/meta.json"
 
-            bash ${./nix/normalize-jsr-metadata.sh} vendor
+            bash ${./nix/normalize-jsr-metadata.sh} vendor-a
 
+            test "$(jq -r .scope "$package/meta.json")" = "scope"
+            test "$(jq -r .name "$package/meta.json")" = "pkg"
             test "$(jq -r .latest "$package/meta.json")" = "1.0.0"
             test "$(jq -c '.versions | keys' "$package/meta.json")" \
               = '["0.9.0","1.0.0","1.0.0-rc.1"]'
+            test "$(jq -c 'keys' "$package/meta.json")" \
+              = '["latest","name","scope","versions"]'
+            test "$(jq 'has("githubRepository")' "$package/meta.json")" = false
+            test "$(jq 'has("updatedAt")' "$package/meta.json")" = false
+            test "$(jq 'has("futureRegistryField")' "$package/meta.json")" = false
+
+            cp "$package/meta.json" normalized-once.json
+            bash ${./nix/normalize-jsr-metadata.sh} vendor-a
+            cmp normalized-once.json "$package/meta.json"
+
+            other=vendor-b/jsr.io/@scope/pkg
+            mkdir -p "$other"
+            cp "$package"/*_meta.json "$other/"
+            jq -n '{
+              scope: "scope",
+              name: "pkg",
+              latest: "2.0.0",
+              githubRepository: {
+                owner: "different-owner",
+                name: "different-repository"
+              },
+              updatedAt: "different-value",
+              futureRegistryField: ["different", "shape"],
+              versions: {
+                "0.9.0": {},
+                "1.0.0": {},
+                "1.0.0-rc.1": {},
+                "2.0.0": {}
+              }
+            }' > "$other/meta.json"
+            bash ${./nix/normalize-jsr-metadata.sh} vendor-b
+            cmp "$package/meta.json" "$other/meta.json"
+
+            prerelease=vendor-prerelease/jsr.io/@scope/prerelease
+            mkdir -p "$prerelease"
+            for version in 1.0.0-beta.1 1.0.0-rc.1; do
+              echo '{}' > "$prerelease/$version"_meta.json
+            done
+            jq -n '{
+              scope: "scope",
+              name: "prerelease",
+              latest: "2.0.0",
+              versions: {
+                "1.0.0-beta.1": {},
+                "1.0.0-rc.1": {},
+                "2.0.0": {}
+              }
+            }' > "$prerelease/meta.json"
+            bash ${./nix/normalize-jsr-metadata.sh} vendor-prerelease
+            test "$(jq -r .latest "$prerelease/meta.json")" = "1.0.0-rc.1"
+
+            missing=vendor-missing/jsr.io/@scope/missing
+            mkdir -p "$missing"
+            jq -n '{
+              scope: "scope",
+              name: "missing",
+              latest: "1.0.0",
+              versions: { "1.0.0": {} }
+            }' > "$missing/meta.json"
+            if bash ${./nix/normalize-jsr-metadata.sh} vendor-missing; then
+              echo "Normalization accepted a package without immutable metadata" >&2
+              exit 1
+            fi
 
             touch "$out"
           '';

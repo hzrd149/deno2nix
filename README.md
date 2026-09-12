@@ -12,9 +12,9 @@ The library provides three complementary builders:
 - `buildDenoBundle` runs the network-enabled experimental Deno bundler in its
   own fixed-output derivation and emits only the generated bundle.
 
-Vendored JSR registry indexes are reduced to the versions actually present in
-the dependency output. This prevents unrelated new JSR releases from changing
-an otherwise locked fixed-output hash.
+Vendored JSR registry indexes are reduced to package identity and the versions
+actually present in the dependency output. This prevents unrelated releases or
+ancillary registry metadata from changing an otherwise locked fixed-output hash.
 
 ## Usage
 

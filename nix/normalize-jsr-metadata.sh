@@ -27,17 +27,21 @@ while IFS= read -r -d '' meta; do
   # version that carries no prerelease suffix, falling back to the last entry
   # overall when every vendored version is a prerelease.
   jq --sort-keys --argjson vendored "$vendored_json" '
-    .versions = (
-      .versions
+    (.versions
       | to_entries
       | map(select(.key as $version | $vendored | index($version)))
       | sort_by(.key)
       | from_entries
-    )
-    | .latest = (
-      ($vendored | map(select(test("-") | not))) as $releases
-      | if ($releases | length) > 0 then $releases[-1] else $vendored[-1] end
-    )
+    ) as $versions
+    | ($vendored | map(select(test("-") | not))) as $releases
+    | {
+      scope: .scope,
+      name: .name,
+      latest: (
+        if ($releases | length) > 0 then $releases[-1] else $vendored[-1] end
+      ),
+      versions: $versions
+    }
   ' "$meta" > "$meta.normalized"
   mv "$meta.normalized" "$meta"
 done < <(find "$jsr_root" -mindepth 3 -maxdepth 3 -type f -name meta.json -print0 | sort -z)
