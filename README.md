@@ -8,7 +8,8 @@ The library provides three complementary builders:
 - `mkDenoDeps` runs Deno in a recursive fixed-output derivation and produces
   `vendor/` and `node_modules/`.
 - `buildDenoApplication` installs those dependencies alongside the application
-  and wraps `deno run` with `--cached-only` and `--frozen`.
+  and wraps `deno run` with `--cached-only`, `--frozen`, `--vendor`, and
+  `--node-modules-dir=manual`.
 - `buildDenoBundle` runs the network-enabled experimental Deno bundler in its
   own fixed-output derivation and emits only the generated bundle.
 
@@ -107,6 +108,12 @@ The generated executable preserves the caller's working directory. The
 entrypoint, Deno config, and lockfile are referenced by absolute Nix store
 paths, while relative application paths, CLI arguments, and `Deno.cwd()` keep
 normal executable semantics.
+
+The wrapper explicitly enables `vendor/` and resolves npm imports from the
+installed `node_modules/` in manual mode, without automatic installation.
+Applications do not need `vendor` or `nodeModulesDir` settings in `deno.json`.
+Together with `--cached-only` and `--frozen`, this allows dependency resolution
+with an empty `DENO_DIR`, no `HOME`, and no network access.
 
 The generated dependency derivation is available as
 `package.passthru.denoDeps`, so `nix build .#package.denoDeps`-style consumers

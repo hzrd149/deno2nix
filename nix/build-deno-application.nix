@@ -58,6 +58,8 @@ let
     "run"
     "--cached-only"
     "--frozen"
+    "--vendor"
+    "--node-modules-dir=manual"
     "--config=${applicationPath}/${configFile}"
     "--lock=${applicationPath}/${lockFile}"
   ]

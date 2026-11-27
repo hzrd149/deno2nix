@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "@std/encoding": "jsr:@std/encoding@1.0.10",
+    "kleur": "npm:kleur@4.1.5"
+  }
+}

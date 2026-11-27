@@ -6,6 +6,15 @@
   bundleFixture,
 }:
 let
+  defaultConfigFixture = builders.buildDenoApplication {
+    pname = "deno2nix-default-config-fixture";
+    version = "0.1.0";
+    src = ./default-config-fixture;
+    entrypoint = "main.ts";
+    denoDepsHash = "sha256-HrTh38d8QXijeHjdMHDOuKPSBqTVgmaZ7LpI07uEU70=";
+    runFlags = [ "--allow-env=FORCE_COLOR,NODE_DISABLE_COLORS,NO_COLOR,TERM" ];
+  };
+
   runtimeFixture = builders.buildDenoApplication {
     pname = "deno2nix-runtime-fixture";
     version = "0.1.0";
@@ -23,6 +32,19 @@ let
   };
 in
 {
+  # Ordinary (non-FOD) checks run without network access in the Nix sandbox.
+  # Neither dependency mode is configured by this application's deno.json.
+  defaultConfig =
+    pkgs.runCommand "deno2nix-default-config-check" { nativeBuildInputs = [ pkgs.jq ]; }
+      ''
+        config=${defaultConfigFixture}/share/${defaultConfigFixture.pname}/deno.json
+        jq -e 'has("vendor") == false and has("nodeModulesDir") == false' "$config"
+        unset HOME
+        export DENO_DIR="$(mktemp -d)"
+        test "$(${pkgs.lib.getExe defaultConfigFixture})" = "6f66666c696e65"
+        touch "$out"
+      '';
+
   application =
     pkgs.runCommand "deno2nix-application-check"
       {
