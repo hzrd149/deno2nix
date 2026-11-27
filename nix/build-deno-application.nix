@@ -59,7 +59,7 @@ let
     "--cached-only"
     "--frozen"
     "--vendor"
-    "--node-modules-dir=manual"
+    "--node-modules-dir=auto"
     "--config=${applicationPath}/${configFile}"
     "--lock=${applicationPath}/${lockFile}"
   ]

@@ -9,7 +9,7 @@ The library provides three complementary builders:
   `vendor/` and `node_modules/`.
 - `buildDenoApplication` installs those dependencies alongside the application
   and wraps `deno run` with `--cached-only`, `--frozen`, `--vendor`, and
-  `--node-modules-dir=manual`.
+  `--node-modules-dir=auto`.
 - `buildDenoBundle` runs the network-enabled experimental Deno bundler in its
   own fixed-output derivation and emits only the generated bundle.
 
@@ -109,8 +109,9 @@ entrypoint, Deno config, and lockfile are referenced by absolute Nix store
 paths, while relative application paths, CLI arguments, and `Deno.cwd()` keep
 normal executable semantics.
 
-The wrapper explicitly enables `vendor/` and resolves npm imports from the
-installed `node_modules/` in manual mode, without automatic installation.
+The wrapper explicitly enables `vendor/` and uses `--node-modules-dir=auto`,
+matching the dependency installation performed by `mkDenoDeps`. npm imports
+resolve from the installed `node_modules/`.
 Applications do not need `vendor` or `nodeModulesDir` settings in `deno.json`.
 Together with `--cached-only` and `--frozen`, this allows dependency resolution
 with an empty `DENO_DIR`, no `HOME`, and no network access.
